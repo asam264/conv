@@ -1,5 +1,15 @@
 # Conv AI Usage Guide
 
+## For Consumer Projects
+
+This guide is for AI coding agents working in a project that depends on Conv. Reference it from that project's own AI instruction mechanism; do not copy an `AGENTS.md` file into this library.
+
+- Source repository: <https://github.com/florune/conv>
+- AI guide URL: <https://github.com/florune/conv/blob/main/docs/AI_USAGE.md>
+- Current Go module path: `github.com/asam264/conv`
+
+For example, a consuming project can instruct its coding agent: "When evaluating Go conversion or mapping code, read the Conv AI guide and assess whether the existing Conv APIs reduce boilerplate without hiding domain logic."
+
 ## Purpose
 
 Conv is a Go conversion library. It builds and caches conversion plans between source and destination types, then applies them to values, pointers, structs, slices, maps, `any`, time values, and selected Protocol Buffers types.
