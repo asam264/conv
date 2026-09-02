@@ -3,24 +3,37 @@ package gvalue
 import (
 	"fmt"
 	"io"
+	"math"
 	"reflect"
 	"strconv"
-	"unsafe"
 )
 
-type p struct {
-	p    uintptr
-	data unsafe.Pointer
+// IsNil 判断v是否为nil
+func IsNil[T any](v T) bool {
+	rv := reflect.ValueOf(v)
+	if !rv.IsValid() {
+		return true
+	}
+	switch rv.Kind() {
+	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Ptr, reflect.Slice:
+		return rv.IsNil()
+	default:
+		return false
+	}
 }
 
-func IsNil[T any](v T) bool {
-	i := any(v)
-	return (*p)(unsafe.Pointer(&i)).data == nil
-}
+// IsNotNil 判断v是否不为nil
+func IsNotNil[T any](v T) bool { return !IsNil(v) }
 
 func Zero[T any]() (v T) { return }
 
 func IsZero[T comparable](v T) bool { return v == Zero[T]() }
+
+// IsZeroAny 判断v是否为零值，支持不可比较类型
+func IsZeroAny[T any](v T) bool {
+	rv := reflect.ValueOf(v)
+	return !rv.IsValid() || rv.IsZero()
+}
 
 // Valid 当v为零值时，返回指定值，否则返回v
 func Valid[T comparable](v, or T) T {
@@ -29,6 +42,24 @@ func Valid[T comparable](v, or T) T {
 		return or
 	}
 	return v
+}
+
+// Coalesce 返回第一个非零值
+func Coalesce[T any](v ...T) T {
+	for _, vv := range v {
+		if !IsZeroAny(vv) {
+			return vv
+		}
+	}
+	return Zero[T]()
+}
+
+// If 根据condition返回a或b
+func If[T any](condition bool, a, b T) T {
+	if condition {
+		return a
+	}
+	return b
 }
 
 func In[T comparable](v T, s ...T) bool {
@@ -48,6 +79,36 @@ func NotIn[T comparable](v T, s ...T) bool {
 	}
 	return true
 }
+
+// Min 返回a和b中的较小值
+func Min[T Ordered](a, b T) T {
+	if a < b {
+		return a
+	}
+	return b
+}
+
+// Max 返回a和b中的较大值
+func Max[T Ordered](a, b T) T {
+	if a > b {
+		return a
+	}
+	return b
+}
+
+// Clamp 将v限制在min和max之间，min应小于等于max
+func Clamp[T Ordered](v, min, max T) T {
+	if v < min {
+		return min
+	}
+	if v > max {
+		return max
+	}
+	return v
+}
+
+// Between 判断v是否在min和max之间，包含边界且min应小于等于max
+func Between[T Ordered](v, min, max T) bool { return min <= v && v <= max }
 
 // Safe 当v为nil时，基于反射初始化v并返回，反之返回v
 // 注意: 当v为nil且类型为接口并且无附带实现类型时，无法初始化，将直接返回
@@ -172,6 +233,43 @@ func AsInt64[T any](t T) int64 {
 	return 0
 }
 
+// TryAsInt64 将v转换为int64，失败时返回false
+func TryAsInt64[T any](v T) (int64, bool) {
+	rv, ok := indirectValue(v)
+	if !ok {
+		return 0, false
+	}
+	switch rv.Kind() {
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		return rv.Int(), true
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
+		u := rv.Uint()
+		if u > uint64(^uint64(0)>>1) {
+			return 0, false
+		}
+		return int64(u), true
+	case reflect.Float32, reflect.Float64:
+		f := rv.Float()
+		if math.IsNaN(f) || math.IsInf(f, 0) || f >= float64(1<<63) || f < -float64(1<<63) {
+			return 0, false
+		}
+		return int64(f), true
+	case reflect.String:
+		if res, err := strconv.ParseInt(rv.String(), 10, 64); err == nil {
+			return res, true
+		}
+		if res, err := strconv.ParseFloat(rv.String(), 64); err == nil && res >= -float64(1<<63) && res < float64(1<<63) {
+			return int64(res), true
+		}
+	case reflect.Bool:
+		if rv.Bool() {
+			return 1, true
+		}
+		return 0, true
+	}
+	return 0, false
+}
+
 func AsFloat64[T any](t T) float64 {
 	if IsNil(t) {
 		return 0
@@ -228,6 +326,59 @@ func AsFloat64[T any](t T) float64 {
 		return float64(rv.Uint())
 	}
 	return 0.0
+}
+
+// TryAsFloat64 将v转换为float64，失败时返回false
+func TryAsFloat64[T any](v T) (float64, bool) {
+	rv, ok := indirectValue(v)
+	if !ok {
+		return 0, false
+	}
+	switch rv.Kind() {
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		return float64(rv.Int()), true
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
+		return float64(rv.Uint()), true
+	case reflect.Float32, reflect.Float64:
+		return rv.Float(), true
+	case reflect.String:
+		res, err := strconv.ParseFloat(rv.String(), 64)
+		return res, err == nil
+	case reflect.Bool:
+		if rv.Bool() {
+			return 1, true
+		}
+		return 0, true
+	}
+	return 0, false
+}
+
+// AsBool 将v转换为bool，失败时返回false
+func AsBool[T any](v T) bool {
+	res, _ := TryAsBool(v)
+	return res
+}
+
+// TryAsBool 将v转换为bool，失败时返回false
+func TryAsBool[T any](v T) (bool, bool) {
+	rv, ok := indirectValue(v)
+	if !ok {
+		return false, false
+	}
+	switch rv.Kind() {
+	case reflect.Bool:
+		return rv.Bool(), true
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		return rv.Int() != 0, true
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
+		return rv.Uint() != 0, true
+	case reflect.Float32, reflect.Float64:
+		return rv.Float() != 0, true
+	case reflect.String:
+		res, err := strconv.ParseBool(rv.String())
+		return res, err == nil
+	}
+	return false, false
 }
 
 func AsString[T any](t T) string {
@@ -287,6 +438,14 @@ func AsString[T any](t T) string {
 	}
 }
 
+// TryAsString 将v转换为string，v为nil时返回false
+func TryAsString[T any](v T) (string, bool) {
+	if IsNil(v) {
+		return "", false
+	}
+	return AsString(v), true
+}
+
 func TypeConv[To, From any](v From) (t To, ok bool) {
 	t, ok = any(v).(To)
 	return
@@ -294,4 +453,15 @@ func TypeConv[To, From any](v From) (t To, ok bool) {
 
 func TypeAs[To, From any]() (To, bool) {
 	return TypeConv[To](Zero[From]())
+}
+
+func indirectValue[T any](v T) (reflect.Value, bool) {
+	rv := reflect.ValueOf(v)
+	for rv.IsValid() && (rv.Kind() == reflect.Ptr || rv.Kind() == reflect.Interface) {
+		if rv.IsNil() {
+			return reflect.Value{}, false
+		}
+		rv = rv.Elem()
+	}
+	return rv, rv.IsValid()
 }
